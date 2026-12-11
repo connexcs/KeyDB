@@ -41,7 +41,9 @@ class Conn:
         pw = os.environ.get("KEYDB_PASSWORD")
         if pw:
             user = os.environ.get("KEYDB_USERNAME")
-            self.cmd("AUTH", *( [user, pw] if user else [pw] ))
+            reply = self.cmd("AUTH", *( [user, pw] if user else [pw] ))
+            if isinstance(reply, RespError):
+                raise SystemExit(f"{self.name}: AUTH failed: {reply}")
 
     def cmd(self, *args):
         name = str(args[0]).upper()
@@ -200,7 +202,9 @@ def compare(source, peers, keys, rechecks=2, pause=0.3):
         skipped = 0
         for k in keys:
             a, b = fetch(source, k), fetch(peer, k)
-            if "SKIP" in (a[2], b[2]):
+            # only skip when both sides hold a large collection of the same type;
+            # a missing key or type mismatch is still reported
+            if a[0] == b[0] and a[2] == "SKIP" and b[2] == "SKIP":
                 skipped += 1
                 continue
             if a[0] != b[0] or a[2] != b[2]:
@@ -253,9 +257,11 @@ def main():
             "flags": config_flags(cfg) + command_flags(stats),
         }
     # sample from every server so keys that exist on only one side are seen too
-    keys = sorted(set().union(*(sample_keys(c, max(1, args.sample // len(conns))) for c in conns)))
+    samples = {c.name: sample_keys(c, max(1, args.sample // len(conns))) for c in conns}
+    keys = sorted(set().union(*samples.values()))
     report["sampled_keys"] = len(keys)
-    report["key_shape"] = shape(conns[0], keys)
+    # each server's shape comes from its own sample, so peer-only keys don't show as "none"
+    report["key_shape"] = {c.name: shape(c, samples[c.name]) for c in conns}
     if len(conns) > 1:
         report["divergence"] = compare(conns[0], conns[1:], keys)
 
@@ -272,11 +278,11 @@ def main():
             print(f"     {c['cmd']:<20} {c['calls']:>14,}  {c['usec_per_call']:>9.2f}")
         for f in s["flags"]:
             print(f"   ! {f}")
-    ks = report["key_shape"]
-    print(f"\n== key shape (sample of {report['sampled_keys']} keys across all servers)")
-    print(f"   types: {ks['types']}   with TTL: {ks['with_ttl_pct']}%")
-    print(f"   ':'-segments per key: {ks['segments']}")
-    print(f"   most common first segment: {ks['top_first_segment']}")
+    for name, ks in report["key_shape"].items():
+        print(f"\n== key shape on {name} (its own random sample of {len(samples[name])} keys)")
+        print(f"   types: {ks['types']}   with TTL: {ks['with_ttl_pct']}%")
+        print(f"   ':'-segments per key: {ks['segments']}")
+        print(f"   most common first segment: {ks['top_first_segment']}")
     for peer, d in report.get("divergence", {}).items():
         print(f"\n== {conns[0].name} vs {peer}: {d['differing']} of {d['checked']} sampled keys differ"
               f" (still different after re-checks; {d['skipped_large']} large collections skipped)")
