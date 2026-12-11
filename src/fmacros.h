@@ -47,7 +47,11 @@
 #endif
 
 #if defined(__linux__) || defined(__OpenBSD__)
+/* Newer toolchains (e.g. Ubuntu 26.04) may already define this, and a
+ * redefinition fails the -Werror build. */
+#ifndef _XOPEN_SOURCE
 #define _XOPEN_SOURCE 700
+#endif
 /*
  * On NetBSD, _XOPEN_SOURCE undefines _NETBSD_SOURCE and
  * thus hides inet_aton etc.
