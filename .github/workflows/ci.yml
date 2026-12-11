@@ -5,11 +5,21 @@ on: [push, pull_request]
 jobs:
 
   test-ubuntu-latest:
-    runs-on: self-hosted
+    # Pull requests (including from forks) must never run on the self-hosted
+    # runner: only pushes to main use it. Everything else runs on a
+    # GitHub-hosted runner.
+    runs-on: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') && 'self-hosted' || 'ubuntu-24.04' }}
     steps:
-    - uses: actions/checkout@v2
+    - uses: actions/checkout@v4
       with:
         submodules: recursive
+    - name: install dependencies (GitHub-hosted runner only)
+      if: ${{ !(github.event_name == 'push' && github.ref == 'refs/heads/main') }}
+      run: |
+          sudo apt-get update
+          sudo apt-get -y install build-essential nasm autotools-dev autoconf tcl tcl-dev \
+            uuid-dev libcurl4-openssl-dev libssl-dev libbz2-dev zlib1g-dev libsnappy-dev \
+            liblz4-dev libzstd-dev libgflags-dev
     - name: make
       run: |
           make BUILD_TLS=yes -j2 KEYDB_CFLAGS='-Werror' KEYDB_CXXFLAGS='-Werror'
@@ -34,7 +44,7 @@ jobs:
   build-ubuntu-old:
     runs-on: ubuntu-20.04
     steps:
-    - uses: actions/checkout@v2
+    - uses: actions/checkout@v4
       with:
         submodules: recursive
     - name: make -j2
@@ -47,7 +57,7 @@ jobs:
   build-libc-malloc:
     runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@v2
+    - uses: actions/checkout@v4
       with:
         submodules: recursive
     - name: make
