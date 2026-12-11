@@ -17,7 +17,7 @@ jobs:
       if: ${{ !(github.event_name == 'push' && github.ref == 'refs/heads/main') }}
       run: |
           sudo apt-get update
-          sudo apt-get -y install build-essential nasm autotools-dev autoconf tcl tcl-dev \
+          sudo apt-get -y install build-essential nasm autotools-dev autoconf tcl tcl-dev tcl-tls \
             uuid-dev libcurl4-openssl-dev libssl-dev libbz2-dev zlib1g-dev libsnappy-dev \
             liblz4-dev libzstd-dev libgflags-dev
     - name: make
