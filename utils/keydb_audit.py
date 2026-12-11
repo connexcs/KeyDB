@@ -20,7 +20,7 @@ from collections import Counter
 
 READ_ONLY = {"AUTH", "PING", "INFO", "CONFIG", "DBSIZE", "RANDOMKEY", "TYPE", "PTTL",
              "GET", "HLEN", "HGETALL", "SCARD", "SMEMBERS", "ZCARD", "ZRANGE",
-             "LLEN", "LRANGE"}
+             "LLEN", "LRANGE", "XLEN", "XRANGE"}
 MAX_ELEMENTS = 5000          # skip comparing collections bigger than this
 CONFIG_KEYS = ["active-replica", "multi-master", "tls-replication", "repl-backlog-size",
                "repl-timeout", "enable-motd", "protected-mode", "bind", "server-threads",
@@ -103,7 +103,7 @@ def config(conn):
     return res
 
 
-def config_flags(cfg):
+def config_flags(cfg, repl=None):
     flags = []
     if cfg.get("_error"):
         return [f"CONFIG GET not permitted ({cfg['_error']}); config checks skipped"]
@@ -113,7 +113,10 @@ def config_flags(cfg):
     if mm and cfg.get("tls-replication") != "yes":
         flags.append("active-replica/multi-master without tls-replication: replication traffic is unencrypted")
     try:
-        if mm and int(cfg.get("repl-backlog-size", "0")) <= 1024 * 1024:
+        repl = repl or {}
+        replicating = (mm or repl.get("role") in ("slave", "replica")
+                       or int(repl.get("connected_slaves", 0) or 0) > 0)
+        if replicating and int(cfg.get("repl-backlog-size", "0")) <= 1024 * 1024:
             flags.append("repl-backlog-size is 1 MB or less: short link outages force full resyncs")
     except ValueError:
         pass
@@ -159,8 +162,11 @@ def fetch(conn, key):
         "set": ("SCARD", lambda: sorted(conn.cmd("SMEMBERS", key))),
         "zset": ("ZCARD", lambda: _pairs(conn.cmd("ZRANGE", key, 0, -1, "WITHSCORES"))),
         "list": ("LLEN", lambda: conn.cmd("LRANGE", key, 0, -1)),
+        "stream": ("XLEN", lambda: conn.cmd("XRANGE", key, "-", "+")),
     }.get(t, (None, None))
-    if size_cmd is None or conn.cmd(size_cmd, key) > MAX_ELEMENTS:
+    if size_cmd is None:
+        return (t, has_ttl, "UNSUPPORTED")
+    if conn.cmd(size_cmd, key) > MAX_ELEMENTS:
         return (t, has_ttl, "SKIP")
     return (t, has_ttl, read())
 
@@ -200,12 +206,16 @@ def compare(source, peers, keys, rechecks=2, pause=0.3):
     for peer in peers:
         suspects = []
         skipped = 0
+        unsupported = 0
         for k in keys:
             a, b = fetch(source, k), fetch(peer, k)
             # only skip when both sides hold a large collection of the same type;
             # a missing key or type mismatch is still reported
             if a[0] == b[0] and a[2] == "SKIP" and b[2] == "SKIP":
                 skipped += 1
+                continue
+            if a[0] == b[0] and a[2] == "UNSUPPORTED":
+                unsupported += 1
                 continue
             if a[0] != b[0] or a[2] != b[2]:
                 suspects.append(k)
@@ -215,7 +225,8 @@ def compare(source, peers, keys, rechecks=2, pause=0.3):
             time.sleep(pause)
             suspects = [k for k in suspects if _differs(source, peer, k)]
         kinds = Counter(_kind(source, peer, k) for k in suspects)
-        results[peer.name] = {"checked": len(keys) - skipped, "skipped_large": skipped,
+        results[peer.name] = {"checked": len(keys) - skipped - unsupported, "skipped_large": skipped,
+                              "skipped_unsupported_type": unsupported,
                               "differing": len(suspects), "by_kind": dict(kinds),
                               "examples": [k.decode(errors="replace") for k in suspects[:10]]}
     return results
@@ -254,7 +265,7 @@ def main():
             "version": srv.get("redis_version"), "uptime_days": srv.get("uptime_in_days"),
             "keyspace": info(c, "keyspace"), "config": cfg,
             "top_commands": [{"cmd": n, "calls": k, "usec_per_call": u} for n, k, u in stats[:25]],
-            "flags": config_flags(cfg) + command_flags(stats),
+            "flags": config_flags(cfg, info(c, "replication")) + command_flags(stats),
         }
     # sample from every server so keys that exist on only one side are seen too
     samples = {c.name: sample_keys(c, max(1, args.sample // len(conns))) for c in conns}
@@ -285,7 +296,8 @@ def main():
         print(f"   most common first segment: {ks['top_first_segment']}")
     for peer, d in report.get("divergence", {}).items():
         print(f"\n== {conns[0].name} vs {peer}: {d['differing']} of {d['checked']} sampled keys differ"
-              f" (still different after re-checks; {d['skipped_large']} large collections skipped)")
+              f" (still different after re-checks; {d['skipped_large']} large collections and"
+              f" {d['skipped_unsupported_type']} keys of unsupported types skipped)")
         for kind, n in d["by_kind"].items():
             print(f"   {kind}: {n}")
         for k in d["examples"]:
