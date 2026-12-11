@@ -36,7 +36,6 @@ jobs:
           tcl \
           tcl-dev \
           uuid-dev \
-          libcurl4-openssl-dev \
           nasm \
           autotools-dev \
           autoconf \

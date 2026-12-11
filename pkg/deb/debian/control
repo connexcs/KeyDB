@@ -13,7 +13,6 @@ Build-Depends:
  tcl <!nocheck>,
  tcl-dev <!nocheck>,
  uuid-dev <!nocheck>,
- libcurl4-openssl-dev <!nocheck>,
  nasm <!nocheck>,
  autotools-dev <!nocheck>,
  autoconf <!nocheck>,
