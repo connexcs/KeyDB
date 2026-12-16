@@ -352,7 +352,7 @@ size_t freeMemoryGetNotCountedMemory(void) {
         listRewind(g_pserver->slaves,&li);
         while((ln = listNext(&li))) {
             client *replica = (client*)listNodeValue(ln);
-            std::unique_lock<fastlock>(replica->lock);
+            std::unique_lock<fastlock> ul(replica->lock);
             /* we don't wish to multiple count the replication backlog shared usage */
             overhead += (getClientOutputBufferMemoryUsage(replica) - getClientReplicationBacklogSharedUsage(replica));
         }
