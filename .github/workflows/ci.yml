@@ -18,11 +18,16 @@ jobs:
       run: |
           sudo apt-get update
           sudo apt-get -y install build-essential nasm autotools-dev autoconf tcl tcl-dev tcl-tls \
-            uuid-dev libcurl4-openssl-dev libssl-dev libbz2-dev zlib1g-dev libsnappy-dev \
+            uuid-dev libssl-dev libbz2-dev zlib1g-dev libsnappy-dev \
             liblz4-dev libzstd-dev libgflags-dev
     - name: make
       run: |
           make BUILD_TLS=yes -j2 KEYDB_CFLAGS='-Werror' KEYDB_CXXFLAGS='-Werror'
+    - name: no libcurl linked
+      run: |
+          if ldd src/keydb-server src/keydb-cli | grep -i curl; then
+            echo "keydb-server or keydb-cli links libcurl"; exit 1
+          fi
     - name: gen-cert
       run: ./utils/gen-test-certs.sh
     - name: test-tls
@@ -51,7 +56,7 @@ jobs:
       run: | 
         sudo apt-get update
         sudo apt-get -y remove libzstd || true
-        sudo apt-get -y install uuid-dev libcurl4-openssl-dev libbz2-dev zlib1g-dev libsnappy-dev liblz4-dev libzstd-dev libgflags-dev
+        sudo apt-get -y install uuid-dev libbz2-dev zlib1g-dev libsnappy-dev liblz4-dev libzstd-dev libgflags-dev
         make -j2
 
   build-libc-malloc:
@@ -64,5 +69,5 @@ jobs:
       run: |
           sudo apt-get update
           sudo apt-get -y remove libzstd || true
-          sudo apt-get -y install uuid-dev libcurl4-openssl-dev libbz2-dev zlib1g-dev libsnappy-dev liblz4-dev libzstd-dev libgflags-dev
+          sudo apt-get -y install uuid-dev libbz2-dev zlib1g-dev libsnappy-dev liblz4-dev libzstd-dev libgflags-dev
           make KEYDB_CFLAGS='-Werror' KEYDB_CXXFLAGS='-Werror' MALLOC=libc -j2

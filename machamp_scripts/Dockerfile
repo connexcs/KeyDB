@@ -42,7 +42,6 @@ RUN set -eux; \
                 tcl \
                 tcl-dev \
                 uuid-dev \
-                libcurl4-openssl-dev \
                 libbz2-dev \
                 libzstd-dev \
                 liblz4-dev \

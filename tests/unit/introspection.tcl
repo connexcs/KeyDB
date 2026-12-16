@@ -132,6 +132,10 @@ start_server {tags {"introspection"}} {
         }
     }
 
+    test {enable-motd is deprecated and defaults to no} {
+        assert_equal {enable-motd no} [r config get enable-motd]
+    }
+
     test {CONFIG sanity} {
         # Do CONFIG GET, CONFIG SET and then CONFIG GET again
         # Skip immutable configs, one with no get, and other complicated configs
@@ -264,4 +268,10 @@ start_server {tags {"introspection"}} {
 
     # Config file at this point is at a wierd state, and includes all
     # known keywords. Might be a good idea to avoid adding tests here.
+}
+
+start_server {tags {"introspection"} overrides {enable-motd yes}} {
+    test {Config files that still set enable-motd yes load without error} {
+        assert_equal {PONG} [r ping]
+    }
 }

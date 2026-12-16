@@ -15,7 +15,6 @@ RUN set -eux; \
                 openssl-dev \
                 git \
                 util-linux-dev \
-                curl-dev \
                 g++ \
                 libunwind-dev \
                 bash \

@@ -63,7 +63,6 @@
 #include "anet.h"
 #include "ae.h"
 #include "storage.h"
-#include "motd.h"
 #include "cli_common.h"
 #include "mt19937-64.h"
 
@@ -101,9 +100,6 @@ int *spectrum_palette;
 int spectrum_palette_size;
 
 int g_fInCrash = 0;
-
-const char *motd_url = "http://api.keydb.dev/motd/motd_cli.txt";
-const char *motd_cache_file = "/.keydb-cli-motd";
 
 /*------------------------------------------------------------------------------
  * Utility functions
@@ -1605,7 +1601,8 @@ static int parseOptions(int argc, char **argv) {
             sdsfree(version);
             exit(0);
         } else if (!strcmp(argv[i],"--no-motd")) {
-            config.disable_motd = 1;
+            /* Deprecated: the message of the day was removed; accepted so
+             * existing scripts keep working. */
         } else if (!strcmp(argv[i],"-3")) {
             config.resp3 = 1;
         } else if (!strcmp(argv[i],"--show-pushes") && !lastarg) {
@@ -7347,16 +7344,6 @@ int main(int argc, char **argv) {
 
     /* Start interactive mode when no command is provided */
     if (argc == 0 && !config.eval) {
-        /* Show the message of the day if we are interactive */
-        if (config.output == OUTPUT_STANDARD && !config.disable_motd) {
-            /*enable_motd=1 will retrieve the message of today using CURL*/
-            char *szMotd = fetchMOTD(1 /* cache */, 1 /* enable_motd */);
-            if (szMotd != NULL) {
-                printf("Message of the day:\n  %s\n", szMotd);
-                sdsfree(szMotd);
-            }
-        }
-
         /* Ignore SIGPIPE in interactive mode to force a reconnect */
         signal(SIGPIPE, SIG_IGN);
 
