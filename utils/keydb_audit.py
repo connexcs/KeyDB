@@ -19,9 +19,10 @@ import argparse, json, os, socket, ssl, sys, time
 from collections import Counter
 
 READ_ONLY = {"AUTH", "PING", "INFO", "CONFIG", "DBSIZE", "RANDOMKEY", "TYPE", "PTTL",
-             "GET", "HLEN", "HGETALL", "SCARD", "SMEMBERS", "ZCARD", "ZRANGE",
+             "GET", "STRLEN", "HLEN", "HGETALL", "SCARD", "SMEMBERS", "ZCARD", "ZRANGE",
              "LLEN", "LRANGE", "XLEN", "XRANGE"}
 MAX_ELEMENTS = 5000          # skip comparing collections bigger than this
+MAX_STRING_BYTES = 1024 * 1024   # skip comparing strings bigger than this
 CONFIG_KEYS = ["active-replica", "multi-master", "tls-replication", "repl-backlog-size",
                "repl-timeout", "enable-motd", "protected-mode", "bind", "server-threads",
                "maxmemory", "maxmemory-policy", "appendonly", "save"]
@@ -44,6 +45,10 @@ class Conn:
             reply = self.cmd("AUTH", *( [user, pw] if user else [pw] ))
             if isinstance(reply, RespError):
                 raise SystemExit(f"{self.name}: AUTH failed: {reply}")
+        # probe so a server that needs auth (NOAUTH etc.) fails clearly instead of later
+        reply = self.cmd("PING")
+        if isinstance(reply, RespError):
+            raise SystemExit(f"{self.name}: authentication required (set KEYDB_PASSWORD): {reply}")
 
     def cmd(self, *args):
         name = str(args[0]).upper()
@@ -103,6 +108,9 @@ def config(conn):
     return res
 
 
+WILDCARD_BINDS = {"0.0.0.0", "*", "::", "::*", "*:*"}
+
+
 def config_flags(cfg, repl=None):
     flags = []
     if cfg.get("_error"):
@@ -120,8 +128,13 @@ def config_flags(cfg, repl=None):
             flags.append("repl-backlog-size is 1 MB or less: short link outages force full resyncs")
     except ValueError:
         pass
-    if cfg.get("protected-mode") == "no" and not cfg.get("bind"):
-        flags.append("protected-mode off with no bind address")
+    if cfg.get("protected-mode") == "no":
+        binds = cfg.get("bind", "").split()
+        if not binds:
+            flags.append("protected-mode off with no bind address")
+        elif any(b.lstrip("-") in WILDCARD_BINDS for b in binds):
+            flags.append("protected-mode off with a wildcard bind address "
+                         f"({cfg['bind']}): the server is reachable on all interfaces")
     return flags
 
 
@@ -156,6 +169,9 @@ def fetch(conn, key):
         return ("none", False, None)
     has_ttl = conn.cmd("PTTL", key) not in (-1,)
     if t == "string":
+        n = conn.cmd("STRLEN", key)
+        if isinstance(n, int) and n > MAX_STRING_BYTES:
+            return (t, has_ttl, "SKIP")
         return (t, has_ttl, conn.cmd("GET", key))
     size_cmd, read = {
         "hash": ("HLEN", lambda: sorted(_pairs(conn.cmd("HGETALL", key)))),
@@ -181,6 +197,8 @@ def sample_keys(conn, n):
         k = conn.cmd("RANDOMKEY")
         if k is None:
             break
+        if isinstance(k, RespError) or not isinstance(k, bytes):
+            continue
         keys.add(k)
         if len(keys) >= n:
             break
@@ -254,6 +272,8 @@ def main():
     p.add_argument("--cacert"); p.add_argument("--cert"); p.add_argument("--key")
     p.add_argument("--json", action="store_true")
     args = p.parse_args()
+    if args.sample < 1:
+        p.error("--sample must be at least 1")
 
     conns = [Conn(s, args) for s in args.server]
     report = {"servers": {}}
@@ -268,7 +288,10 @@ def main():
             "flags": config_flags(cfg, info(c, "replication")) + command_flags(stats),
         }
     # sample from every server so keys that exist on only one side are seen too
-    samples = {c.name: sample_keys(c, max(1, args.sample // len(conns))) for c in conns}
+    # distribute exactly --sample keys: the first (sample % n) servers take one extra
+    base, extra = divmod(args.sample, len(conns))
+    samples = {c.name: sample_keys(c, base + (1 if i < extra else 0)) if base + (1 if i < extra else 0) else []
+               for i, c in enumerate(conns)}
     keys = sorted(set().union(*samples.values()))
     report["sampled_keys"] = len(keys)
     # each server's shape comes from its own sample, so peer-only keys don't show as "none"
