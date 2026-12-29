@@ -202,3 +202,7 @@ fastlock_unlock:
 .LDone:
 	js fastlock_panic            # panic if we made m_depth negative
 	ret
+
+# This file needs no executable stack. Without this note the linker marks the
+# stack of every program it links as executable.
+.section .note.GNU-stack,"",@progbits
