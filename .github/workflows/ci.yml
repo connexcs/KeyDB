@@ -5,16 +5,12 @@ on: [push, pull_request]
 jobs:
 
   test-ubuntu-latest:
-    # Pull requests (including from forks) must never run on the self-hosted
-    # runner: only pushes to main use it. Everything else runs on a
-    # GitHub-hosted runner.
-    runs-on: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') && 'self-hosted' || 'ubuntu-24.04' }}
+    runs-on: ubuntu-24.04
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       with:
         submodules: recursive
-    - name: install dependencies (GitHub-hosted runner only)
-      if: ${{ !(github.event_name == 'push' && github.ref == 'refs/heads/main') }}
+    - name: install dependencies
       run: |
           sudo apt-get update
           sudo apt-get -y install build-essential nasm autotools-dev autoconf tcl tcl-dev tcl-tls \
@@ -52,9 +48,9 @@ jobs:
           ./runtest-rotation
         
   build-ubuntu-old:
-    runs-on: ubuntu-20.04
+    runs-on: ubuntu-22.04
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       with:
         submodules: recursive
     - name: make -j2
@@ -67,7 +63,7 @@ jobs:
   build-libc-malloc:
     runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       with:
         submodules: recursive
     - name: make
