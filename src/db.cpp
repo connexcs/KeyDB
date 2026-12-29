@@ -2771,6 +2771,10 @@ void redisDbPersistentData::clear(void(callback)(void*))
 
 void redisDbPersistentData::setExpire(robj *key, robj *subkey, long long when)
 {
+    /* The key may still be in a snapshot if the caller only did a read lookup,
+     * so copy it into the main dict before changing it. */
+    ensure(szFromObj(key));
+
     /* Reuse the sds from the main dict in the expire dict */
     dictEntry *kde = dictFind(m_pdict,ptrFromObj(key));
     serverAssertWithInfo(NULL,key,kde != NULL);

@@ -513,3 +513,79 @@ start_server {tags {"expire"}} {
         }
     }
 }
+
+# While a snapshot is held (here by a BGSAVE that doesn't fork) keys are only
+# copied into the main dict when they are needed there. GETEX does a read
+# lookup, so it used to crash when it then changed the expire of such a key.
+start_server {tags {"expire"} overrides {save "" use-fork no}} {
+    test {GETEX changes the expire of keys held in a snapshot} {
+        r config set lazyfree-lazy-expire no
+        foreach key {none ex px exat pxat} {r set $key val-$key}
+        # Small integers are shared objects, which take another path
+        r set shared 42
+        r set replace val-replace ex 1000
+        r set persist val-persist ex 1000
+        r set past val-past
+        r set lazypast val-lazypast
+        r debug populate 1000
+        r config set rdb-key-save-delay 1000
+        set now [clock seconds]
+        r config resetstat
+        r bgsave
+        assert_equal 1 [s rdb_bgsave_in_progress]
+
+        assert_equal val-none [r getex none]
+        assert_equal val-ex [r getex ex ex 100]
+        assert_equal val-px [r getex px px 100000]
+        assert_equal val-exat [r getex exat exat [expr {$now+100}]]
+        assert_equal val-pxat [r getex pxat pxat [expr {($now+100)*1000}]]
+        assert_equal 42 [r getex shared ex 100]
+        assert_equal val-replace [r getex replace ex 100]
+        assert_equal val-persist [r getex persist persist]
+        assert_equal val-past [r getex past exat [expr {$now-100}]]
+        r config set lazyfree-lazy-expire yes
+        assert_equal val-lazypast [r getex lazypast pxat [expr {($now-100)*1000}]]
+        assert_equal {} [r getex missing ex 100]
+
+        # GETEX still counts as a read
+        assert_equal 10 [s keyspace_hits]
+        assert_equal 1 [s keyspace_misses]
+        # The snapshot was held all along
+        assert_equal 1 [s rdb_bgsave_in_progress]
+
+        # Same result with the snapshot and once it has been merged back
+        foreach stage {held merged} {
+            foreach key {ex px exat pxat shared replace} {
+                assert_range [r ttl $key] 1 100
+            }
+            assert_equal val-ex [r get ex]
+            assert_equal 42 [r get shared]
+            assert_equal -1 [r ttl none]
+            assert_equal -1 [r ttl persist]
+            assert_equal 0 [r exists past lazypast missing]
+            if {$stage eq {held}} {
+                r config set rdb-key-save-delay 0
+                waitForBgsave r
+            }
+        }
+    }
+
+    # Same cause: a lazy delete didn't see the key, so it reported 0 and left it
+    test {Lazy deletes work on keys held in a snapshot} {
+        r config set lazyfree-lazy-user-del yes
+        foreach key {unlink del getdel} {r set $key val-$key}
+        r config set rdb-key-save-delay 1000
+        r bgsave
+        assert_equal 1 [s rdb_bgsave_in_progress]
+
+        assert_equal 1 [r unlink unlink]
+        assert_equal 1 [r del del]
+        assert_equal val-getdel [r getdel getdel]
+        assert_equal 0 [r exists unlink del getdel]
+        assert_equal 1 [s rdb_bgsave_in_progress]
+
+        r config set rdb-key-save-delay 0
+        waitForBgsave r
+        assert_equal 0 [r exists unlink del getdel]
+    }
+}
