@@ -354,3 +354,53 @@ start_server {tags {"active-repl"} overrides {active-replica yes}} {
         }
 	}
 }
+
+start_server {tags {"active-repl"} overrides {active-replica yes save "" use-fork no}} {
+    set peer [srv 0 client]
+    set peer_host [srv 0 host]
+    set peer_port [srv 0 port]
+    start_server {overrides {active-replica yes save ""}} {
+        test {Active replicas agree on a kept TTL while one holds a snapshot} {
+            r replicaof $peer_host $peer_port
+            $peer replicaof [srv 0 host] [srv 0 port]
+            foreach client [list [srv 0 client] $peer] {
+                wait_for_condition 50 200 {
+                    [string match {*master_link_status:up*} [$client info replication]]
+                } else {
+                    fail "Active replicas did not connect"
+                }
+            }
+
+            r set here 1 ex 1000
+            r set there 1 ex 1000
+            r set float 1 ex 1000
+            wait_for_condition 50 100 {
+                [$peer exists here there float] == 3
+            } else {
+                fail "Keys did not propagate"
+            }
+
+            # Only the peer holds a snapshot
+            $peer debug populate 1000 pad
+            $peer config set rdb-key-save-delay 1000
+            $peer bgsave
+            r set here new keepttl
+            $peer set there new keepttl
+            # This is replicated as a SET with KEEPTTL
+            r incrbyfloat float 1
+            wait_for_condition 50 10 {
+                [$peer get here] eq {new} && [r get there] eq {new} && [$peer get float] eq {2}
+            } else {
+                fail "SET did not propagate"
+            }
+            assert_equal 1 [status $peer rdb_bgsave_in_progress]
+            $peer config set rdb-key-save-delay 0
+            waitForBgsave $peer
+
+            foreach key {here there float} {
+                assert_range [r ttl $key] 900 1000
+                assert_range [$peer ttl $key] 900 1000
+            }
+        }
+    }
+}
