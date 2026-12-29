@@ -149,12 +149,22 @@ bool redisDbPersistentData::asyncDelete(robj *key) {
     if (m_spstorage != nullptr)
         return syncDelete(key); // async delte never makes sense with a storage provider
 
+    /* The key may still be in a snapshot, where dictUnlink() can't see it */
+    ensure(szFromObj(key));
+
     dictEntry *de = dictUnlink(m_pdict,ptrFromObj(key));
     if (de) {
-        if (m_pdbSnapshot != nullptr && m_pdbSnapshot->find_cached_threadsafe(szFromObj(key)) != nullptr)
+        if (m_pdbSnapshot != nullptr)
         {
-            uint64_t hash = dictGetHash(m_pdict, szFromObj(key));
-            dictAdd(m_pdictTombstone, sdsdup((sds)dictGetKey(de)), (void*)hash);
+            auto itr = m_pdbSnapshot->find_cached_threadsafe(szFromObj(key));
+            if (itr != nullptr)
+            {
+                /* ensure() may have added the tombstone already */
+                sds keyTombstone = sdsdupshared(itr.key());
+                uint64_t hash = dictGetHash(m_pdict, keyTombstone);
+                if (dictAdd(m_pdictTombstone, keyTombstone, (void*)hash) != DICT_OK)
+                    sdsfree(keyTombstone);
+            }
         }
 
         robj *val = (robj*)dictGetVal(de);
