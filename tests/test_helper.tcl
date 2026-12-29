@@ -87,6 +87,7 @@ set ::all_tests {
     unit/shutdown
     unit/networking
     unit/loadsave
+    unit/async-fork
     integration/logging
     integration/corrupt-dump
     integration/corrupt-dump-fuzzer
