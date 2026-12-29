@@ -362,7 +362,11 @@ void redisDbPersistentData::endSnapshot(const redisDbPersistentDataSnapshot *psn
     {
         // the database was cleared so we don't need to recover the snapshot
         dictEmpty(m_pdictTombstone, nullptr);
-        m_spdbSnapshotHOLDER = std::move(m_spdbSnapshotHOLDER->m_spdbSnapshotHOLDER);
+        auto spsnapshotFree = std::move(m_spdbSnapshotHOLDER);
+        m_spdbSnapshotHOLDER = std::move(spsnapshotFree->m_spdbSnapshotHOLDER);
+        // It still holds the old keys, so don't free them under the global lock
+        if (serverTL != nullptr)
+            g_pserver->garbageCollector.enqueue(serverTL->gcEpoch, std::move(spsnapshotFree));
         return;
     }
 
