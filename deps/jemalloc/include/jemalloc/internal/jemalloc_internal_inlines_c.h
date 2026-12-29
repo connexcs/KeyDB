@@ -251,9 +251,9 @@ iget_defrag_hint(tsdn_t *tsdn, void* ptr) {
 					unsigned long full_slabs = bb->stats.curslabs - bb->stats.nonfull_slabs;
 					curregs += bb->stats.curregs - full_slabs * bin_info->nregs;
 					if (bb->slabcur) {
-						/* Remove slabcur from the overall utilization (not a candidate to nove from) */
-						curregs -= bin_info->nregs - extent_nfree_get(bb->slabcur);
-						curslabs -= 1;
+						/* nonfull_slabs never includes slabcur, so it was deducted above as
+						 * if it were full. Give back the regs it doesn't actually use. */
+						curregs += extent_nfree_get(bb->slabcur);
 					}
 				}
 				/* Compare the utilization ratio of the slab in question to the total average
