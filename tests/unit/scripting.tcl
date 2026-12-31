@@ -329,6 +329,16 @@ start_server {tags {"scripting"}} {
         } 0
     } {}
 
+    test {EVAL - bit.tohex preserves case and caps the width at eight digits} {
+        r eval {assert(bit.tohex(0xabcdef) == "00abcdef")
+                assert(bit.tohex(0xabcdef, 0) == "")
+                assert(bit.tohex(0xabcdef, 4) == "cdef")
+                assert(bit.tohex(0xabcdef, -4) == "CDEF")
+                assert(bit.tohex(0xabcdef, 9) == "00abcdef")
+                assert(bit.tohex(0xabcdef, -9) == "00ABCDEF")
+        } 0
+    } {}
+
     test {EVAL - Able to parse trailing comments} {
         r eval {return 'hello' --trailing comment} 0
     } {hello}
