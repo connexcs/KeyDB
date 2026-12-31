@@ -402,5 +402,27 @@ start_server {tags {"active-repl"} overrides {active-replica yes save "" use-for
                 assert_range [$peer ttl $key] 900 1000
             }
         }
+
+        test {Active replicas agree on a SET with KEEPTTL of an expired key} {
+            foreach client [list [srv 0 client] $peer] {$client debug set-active-expire 0}
+            r set expired old px 300
+            wait_for_condition 20 10 {
+                [$peer exists expired] == 1
+            } else {
+                fail "Key did not propagate"
+            }
+            after 350
+            r set expired new keepttl
+            r set marker 1
+            wait_for_condition 50 100 {
+                [$peer get marker] eq {1}
+            } else {
+                fail "SET did not propagate"
+            }
+            foreach client [list [srv 0 client] $peer] {
+                assert_equal {new -1} [list [$client get expired] [$client ttl expired]]
+                $client debug set-active-expire 1
+            }
+        }
     }
 }

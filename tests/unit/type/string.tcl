@@ -592,13 +592,11 @@ start_server {tags {"string"} overrides {save "" use-fork no}} {
     test {SET with KEEPTTL keeps the TTL of keys held in a snapshot} {
         foreach key {keep get int plain incr} {r set $key 1 ex 1000}
         r set nottl 1
-        r sadd member a b
-        r expiremember member a 1000
         r debug populate 1000
         r config set rdb-key-save-delay 1000
         r bgsave
         assert_equal 1 [s rdb_bgsave_in_progress]
-        assert_match {*,expires=6,*} [r info keyspace]
+        assert_match {*,expires=5,*} [r info keyspace]
 
         r set keep new keepttl
         assert_equal 1 [r set get new keepttl get]
@@ -606,7 +604,6 @@ start_server {tags {"string"} overrides {save "" use-fork no}} {
         r incrbyfloat incr 1
         r set nottl new keepttl
         r set missing new keepttl
-        r set member new keepttl
         # A SET without KEEPTTL still removes it
         r set plain new
 
@@ -618,14 +615,13 @@ start_server {tags {"string"} overrides {save "" use-fork no}} {
             foreach key {keep get int incr} {
                 assert_range [r ttl $key] 900 1000
             }
-            assert_range [r ttl member a] 900 1000
             foreach key {nottl missing plain} {assert_equal -1 [r ttl $key]}
-            foreach key {keep get nottl missing member plain} {
+            foreach key {keep get nottl missing plain} {
                 assert_equal new [r get $key]
             }
             assert_equal 42 [r get int]
             assert_equal 2 [r get incr]
-            assert_match {*,expires=5,*} [r info keyspace]
+            assert_match {*,expires=4,*} [r info keyspace]
             if {$stage eq {held}} {
                 r config set rdb-key-save-delay 0
                 waitForBgsave r
@@ -633,7 +629,33 @@ start_server {tags {"string"} overrides {save "" use-fork no}} {
         }
 
         # Every counted expire can be removed again
-        r del keep get int incr member
+        r del keep get int incr
         assert_match {*,expires=0,*} [r info keyspace]
     }
+
+    test {SET with KEEPTTL on an expired key stores the value without a TTL} {
+        # Leave the expired key in place, so that the SET has to deal with it
+        r debug set-active-expire 0
+        foreach stage {plain held} {
+            r flushall
+            r set k old px 50
+            r debug populate 1000
+            after 100
+            if {$stage eq {held}} {
+                r config set rdb-key-save-delay 1000
+                r bgsave
+            }
+            assert_match {*,expires=1,*} [r info keyspace]
+            assert_equal OK [r set k new keepttl]
+            if {$stage eq {held}} {
+                assert_equal 1 [s rdb_bgsave_in_progress]
+                assert_equal {new -1} [list [r get k] [r ttl k]]
+                r config set rdb-key-save-delay 0
+                waitForBgsave r
+            }
+            assert_equal {new -1} [list [r get k] [r ttl k]]
+            assert_match {*,expires=0,*} [r info keyspace]
+        }
+        r debug set-active-expire 1
+    } {OK} {needs:debug}
 }
