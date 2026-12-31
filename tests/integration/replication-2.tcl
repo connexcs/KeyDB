@@ -98,10 +98,12 @@ start_server {tags {"repl"}} {
             for {set i 0} { $i < 20 } { incr i } {
                 append bigval $bigval
             }
+            # The replica reconnects within ~100ms, so polling its link status can
+            # miss the disconnection. Its full resync is counted by the master.
+            set sync_full [s sync_full]
             r set bigkey $bigval
-            # We expect the replication to be disconnected so wait a bit
             wait_for_condition 50 100 {
-                [s -1 master_link_status] eq {down}
+                [s sync_full] > $sync_full
             } else {
                 fail "Memory limit exceeded but not detected"
             }
