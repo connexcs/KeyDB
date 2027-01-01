@@ -354,3 +354,117 @@ start_server {tags {"active-repl"} overrides {active-replica yes}} {
         }
 	}
 }
+
+start_server {tags {"active-repl"} overrides {active-replica yes}} {
+    set peer [srv 0 client]
+    set peer_host [srv 0 host]
+    set peer_port [srv 0 port]
+    start_server {overrides {active-replica yes}} {
+        proc wait_link_up {client} {
+            wait_for_condition 100 100 {
+                [status $client master_link_status] eq {up}
+            } else {
+                fail "Replication link did not come up"
+            }
+        }
+
+        # Restart the inner server and write 40 keys to it before any link is
+        # up. Neither server has a password, so sending one makes a handshake
+        # fail before PSYNC, which holds both links down.
+        proc restart_and_write_before_link {peer prefix} {
+            r config set masterauth wrong
+            $peer config set masterauth wrong
+            r config rewrite
+            restart_server 0 true false
+            for {set i 10} {$i < 50} {incr i} {
+                r set $prefix$i x
+            }
+            assert_equal down [status r master_link_status]
+            assert_equal 0 [status r connected_slaves]
+        }
+
+        # Connect the restarted server first and its peer second. The order
+        # matters: a peer that asks first may get a full resync, which would
+        # hide lost writes.
+        proc release_link {client} {
+            $client config set masterauth ""
+            wait_link_up $client
+        }
+
+        proc assert_same_keys {peer count} {
+            wait_for_condition 50 100 {
+                [$peer dbsize] == $count && [r debug digest] eq [$peer debug digest]
+            } else {
+                fail "Expected $count keys on both, got [r dbsize] and [$peer dbsize] on the peer"
+            }
+        }
+
+        test {Writes accepted after a restart but before the first link is up reach the peer} {
+            r replicaof $peer_host $peer_port
+            $peer replicaof [srv 0 host] [srv 0 port]
+            wait_link_up r
+            wait_link_up $peer
+            r set warm 1
+            assert_same_keys $peer 1
+
+            restart_and_write_before_link $peer early
+            release_link r
+            release_link $peer
+            assert_same_keys $peer 41
+            assert_equal 0 [status r sync_full] "peer needed a full resync"
+        }
+
+        test {A link dropped after the restart still resumes with a partial resync} {
+            r client kill type replica
+            r set after_drop 1
+            assert_same_keys $peer 42
+            assert_equal 0 [status r sync_full] "peer needed a full resync"
+            assert_equal 2 [status r sync_partial_ok]
+        }
+
+        test {A peer restarted after us still resumes with a partial resync} {
+            $peer config rewrite
+            restart_server -1 true false
+            set peer [srv -1 client]
+            wait_link_up r
+            wait_link_up $peer
+            r set after_peer_restart 1
+            assert_same_keys $peer 43
+            assert_equal 0 [status r sync_full] "peer needed a full resync"
+        }
+
+        test {A delete reaches the peer after the restarted server had to full resync} {
+            restart_and_write_before_link $peer again
+            # Overrun the peer's backlog, so that we need a full resync
+            $peer config set repl-backlog-size 16kb
+            $peer set big [string repeat x 20000]
+            set full [status $peer sync_full]
+            release_link r
+            assert_equal [expr {$full+1}] [status $peer sync_full]
+            r del warm
+
+            # If the peer needed one too it would keep the deleted key
+            release_link $peer
+            assert_same_keys $peer 83
+            assert_equal 0 [$peer exists warm]
+            assert_equal 0 [status r sync_full] "peer needed a full resync"
+            $peer config set repl-backlog-size 1mb
+        }
+
+        test {A peer ahead of the RDB we restarted from gets the new writes} {
+            # Leave an old RDB behind, as after a crash. The keys have the same
+            # length as the ones written after the restart, so resuming from
+            # the peer's own offset would skip whole commands unnoticed.
+            r save
+            r config set save ""
+            for {set i 10} {$i < 30} {incr i} {
+                r set older$i x
+            }
+            assert_same_keys $peer 103
+            restart_and_write_before_link $peer newer
+            release_link r
+            release_link $peer
+            assert_same_keys $peer 143
+        }
+    }
+}

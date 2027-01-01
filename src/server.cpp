@@ -7072,6 +7072,18 @@ void loadDataFromDisk(void) {
                 g_pserver->master_repl_offset = rsi.repl_offset;
                 if (g_pserver->repl_batch_offStart >= 0)
                     g_pserver->repl_batch_offStart = g_pserver->master_repl_offset;
+                if (g_pserver->fActiveReplica) {
+                    /* Start a new history: peers may continue from the restored
+                     * ID only up to the restored offset. A peer that is ahead
+                     * of it saw writes this RDB doesn't have (we crashed), and
+                     * must not be fed our new writes from its own offset. */
+                    shiftReplicationId();
+                    /* Record the writes accepted before the first replication
+                     * link is up. Without a backlog they are dropped, yet a
+                     * later partial resync would still succeed. */
+                    if (g_pserver->repl_backlog == NULL)
+                        runAndPropogateToReplicas(createReplicationBacklog);
+                }
             }
             updateActiveReplicaMastersFromRsi(&rsi);
             if (!g_pserver->fActiveReplica && listLength(g_pserver->masters)) {
