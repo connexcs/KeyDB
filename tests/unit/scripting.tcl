@@ -329,6 +329,20 @@ start_server {tags {"scripting"}} {
         } 0
     } {}
 
+    test {EVAL - bit.tohex case and width} {
+        r eval {assert(bit.tohex(0xabcdef) == "00abcdef")
+                assert(bit.tohex(0xabcdef, 0) == "")
+                assert(bit.tohex(0xabcdef, 4) == "cdef")
+                assert(bit.tohex(0xabcdef, -4) == "CDEF")
+                assert(bit.tohex(0xabcdef, 9) == "00abcdef")
+                assert(bit.tohex(0xabcdef, -9) == "00ABCDEF")
+        } 0
+    } {}
+
+    test {EVAL - bit.tohex with the lowest possible width (CVE-2024-31449)} {
+        r eval {return bit.tohex(65535, -2147483648)} 0
+    } {0000FFFF}
+
     test {EVAL - Able to parse trailing comments} {
         r eval {return 'hello' --trailing comment} 0
     } {hello}
