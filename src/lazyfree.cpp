@@ -20,9 +20,12 @@ void lazyfreeFreeObject(void *args[]) {
  * when the database was logically deleted. */
 void lazyfreeFreeDatabase(void *args[]) {
     dict *ht1 = (dict *) args[0];
+    dict *dictTombstone = (dict *) args[1];
 
     size_t numkeys = dictSize(ht1);
     dictRelease(ht1);
+    if (dictTombstone != nullptr)
+        dictRelease(dictTombstone);
     atomicDecr(lazyfree_objects,numkeys);
     atomicIncr(lazyfreed_objects,numkeys);
 }
@@ -233,7 +236,16 @@ void redisDbPersistentData::emptyDbAsync() {
         m_fAllChanged = true;
     atomicIncr(lazyfree_objects,dictSize(oldht1));
     m_numexpires = 0;
-    bioCreateLazyFreeJob(lazyfreeFreeDatabase,2,oldht1,nullptr);
+
+    /* Detach the snapshot as clear() does, or its keys would come back. Readers
+     * hold their own reference, so it stays valid until they end it. */
+    dict *oldTombstone = nullptr;
+    if (m_pdbSnapshot != nullptr) {
+        oldTombstone = m_pdictTombstone;
+        m_pdictTombstone = dictCreate(&dbTombstoneDictType,this);
+        m_pdbSnapshot = nullptr;
+    }
+    bioCreateLazyFreeJob(lazyfreeFreeDatabase,2,oldht1,oldTombstone);
 }
 
 /* Release the radix tree mapping Redis Cluster keys to slots asynchronously. */

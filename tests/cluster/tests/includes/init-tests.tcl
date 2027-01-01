@@ -49,20 +49,32 @@ test "Cluster Join and auto-discovery test" {
     # eventually.
     set ids {}
     foreach_redis_id id {lappend ids $id}
-    for {set j 0} {$j < [expr [llength $ids]-1]} {incr j} {
-        set a [lindex $ids $j]
-        set b [lindex $ids [expr $j+1]]
-        set b_port [get_instance_attrib redis $b port]
-        R $a cluster meet 127.0.0.1 $b_port
-    }
-
-    foreach_redis_id id {
-        wait_for_condition 1000 50 {
-            [llength [get_cluster_nodes $id]] == [llength $ids]
-        } else {
-            fail "Cluster failed to join into a full mesh."
+    # CLUSTER MEET is attempted once and dropped if the handshake takes longer
+    # than the node timeout, which happens when the target still has a queue of
+    # stale bus connections to get through. Repeat it until the mesh is formed.
+    # Nodes still in handshake don't count: they may be duplicates from a retry.
+    set joined 0
+    for {set attempt 0} {$attempt < 10 && !$joined} {incr attempt} {
+        if {$attempt > 0} { puts -nonewline "(retrying MEET) "; flush stdout }
+        for {set j 0} {$j < [expr [llength $ids]-1]} {incr j} {
+            set a [lindex $ids $j]
+            set b [lindex $ids [expr $j+1]]
+            set b_port [get_instance_attrib redis $b port]
+            R $a cluster meet 127.0.0.1 $b_port
+        }
+        for {set tick 0} {$tick < 100 && !$joined} {incr tick} {
+            set joined 1
+            foreach_redis_id id {
+                set known 0
+                foreach n [get_cluster_nodes $id] {
+                    if {![has_flag $n handshake]} {incr known}
+                }
+                if {$known != [llength $ids]} {set joined 0; break}
+            }
+            if {!$joined} {after 50}
         }
     }
+    if {!$joined} {fail "Cluster failed to join into a full mesh."}
 }
 
 test "Before slots allocation, all nodes report cluster failure" {

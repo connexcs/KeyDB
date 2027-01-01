@@ -3048,9 +3048,8 @@ void readSyncBulkPayload(connection *conn) {
                           REDISMODULE_SUBEVENT_MASTER_LINK_UP,
                           NULL);
 
-    /* After a full resynchronization we use the replication ID and
-     * offset of the master. The secondary ID / offset are cleared since
-     * we are starting a new history. */
+    /* An active replica merges the master's data but keeps its own replication
+     * history, so its peers can still use both of its IDs. */
     if (!g_pserver->fActiveReplica)
     {
         /* After a full resynchroniziation we use the replication ID and
@@ -3060,9 +3059,9 @@ void readSyncBulkPayload(connection *conn) {
         g_pserver->master_repl_offset = mi->master->reploff;
         if (g_pserver->repl_batch_offStart >= 0)
             g_pserver->repl_batch_offStart = g_pserver->master_repl_offset;
+        clearReplicationId2();
         saveMasterStatusToStorage(false);
     }
-    clearReplicationId2();
 
     /* Let's create the replication backlog if needed. Slaves need to
      * accumulate the backlog regardless of the fact they have sub-slaves
@@ -3340,12 +3339,18 @@ int slaveTryPartialResynchronization(redisMaster *mi, connection *conn, int read
                 /* Master ID changed. */
                 serverLog(LL_WARNING,"Master replication ID changed to %s",sznew);
 
-                /* Set the old ID as our ID2, up to the current offset+1. */
-                memcpy(g_pserver->replid2,mi->cached_master->replid,
-                    sizeof(g_pserver->replid2));
-                g_pserver->second_replid_offset = g_pserver->master_repl_offset+1;
+                if (g_pserver->fActiveReplica) {
+                    /* Our own replication history is separate from the
+                     * master's, so only remember the ID to ask for next time.
+                     * mi->master_replid is the copy that goes in the RDB. */
+                    memcpy(mi->cached_master->replid,sznew,sizeof(g_pserver->replid));
+                    memcpy(mi->master_replid,sznew,sizeof(g_pserver->replid));
+                } else {
+                    /* Set the old ID as our ID2, up to the current offset+1. */
+                    memcpy(g_pserver->replid2,mi->cached_master->replid,
+                        sizeof(g_pserver->replid2));
+                    g_pserver->second_replid_offset = g_pserver->master_repl_offset+1;
 
-                if (!g_pserver->fActiveReplica) {
                     /* Update the cached master ID and our own primary ID to the
                      * new one. */
                     memcpy(g_pserver->replid,sznew,sizeof(g_pserver->replid));
