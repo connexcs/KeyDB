@@ -311,11 +311,14 @@ extern "C" void fastlock_sleep(fastlock *lock, pid_t pid, unsigned wake, unsigne
 #ifdef __linux__
     g_dlock.registerwait(lock, pid);
     unsigned mask = (1U << (myticket % 32));
-    __atomic_fetch_or(&lock->futex, mask, __ATOMIC_ACQUIRE);
+    // We set our bit then read the ticket, the unlocker sets the ticket then reads our bit.
+    //  This must be sequentially consistent on both sides or each can miss the other's write
+    //  and we would never be woken.
+    __atomic_fetch_or(&lock->futex, mask, __ATOMIC_SEQ_CST);
 
     // double check the lock wasn't release between the last check and us setting the futex mask
     uint32_t u;
-    __atomic_load(&lock->m_ticket.u, &u, __ATOMIC_ACQUIRE);
+    __atomic_load(&lock->m_ticket.u, &u, __ATOMIC_SEQ_CST);
     if ((u & 0xffff) != myticket)
     {
         futex(&lock->m_ticket.u, FUTEX_WAIT_BITSET_PRIVATE, wake, nullptr, mask);
@@ -439,7 +442,7 @@ extern "C" void fastlock_unlock(struct fastlock *lock)
         __atomic_store(&lock->m_pidOwner, &t, __ATOMIC_RELEASE);
         std::atomic_thread_fence(std::memory_order_acq_rel);
         ANNOTATE_RWLOCK_RELEASED(lock, true);
-        uint16_t activeNew = __atomic_add_fetch(&lock->m_ticket.m_active, 1, __ATOMIC_RELEASE);  // on x86 the atomic is not required here, but ASM handles that case
+        uint16_t activeNew = __atomic_add_fetch(&lock->m_ticket.m_active, 1, __ATOMIC_SEQ_CST);  // must be ordered before the futex load in unlock_futex, see fastlock_sleep
 #ifdef __linux__
         unlock_futex(lock, activeNew);
 #else
@@ -458,7 +461,7 @@ extern "C" void unlock_futex(struct fastlock *lock, uint16_t ifutex)
     
     for (;;)
     {
-        __atomic_load(&lock->futex, &futexT, __ATOMIC_ACQUIRE);
+        __atomic_load(&lock->futex, &futexT, __ATOMIC_SEQ_CST);
         futexT &= mask;
         if (!futexT)
             break;

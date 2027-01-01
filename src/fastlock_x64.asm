@@ -193,7 +193,8 @@ fastlock_unlock:
 	sfence                       # ensure whatever was written in the lock is visible
 	mov word ptr [rdi+64], si    # give up our ticket (note: lock is not required here because the spinlock itself guards this variable)
 	# At this point the lock is removed, however we must wake up any pending futexs
-	mov rdx, [rdi+64]            # load the futex mask, note we intentionally also read the ticket we just wrote to ensure this is ordered with the above mov
+	mfence                       # publish the ticket before reading the mask, or we can miss a thread going to sleep (see fastlock_sleep)
+	mov rdx, [rdi+64]            # load the futex mask, it is in the upper half
 	shr rdx, 32                  # isolate the mask
 	bt edx, esi                  # is the next thread waiting on a futex?
 	jc unlock_futex              # unlock the futex if necessary
