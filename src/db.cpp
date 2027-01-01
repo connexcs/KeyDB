@@ -408,7 +408,13 @@ int dbMerge(redisDb *db, sds key, robj *val, int fReplace)
  * The client 'c' argument may be set to NULL if the operation is performed
  * in a context where there is no clear client performing the operation. */
 void genericSetKey(client *c, redisDb *db, robj *key, robj *val, int keepttl, int signal) {
-    db->prepOverwriteForSnapshot(szFromObj(key));
+    if (keepttl) {
+        /* Don't let the new value inherit a TTL that has already passed */
+        expireIfNeeded(db,key);
+    } else {
+        /* This hides the old value, so it can't be used when we need its TTL */
+        db->prepOverwriteForSnapshot(szFromObj(key));
+    }
     dict_iter iter;
     if (!dbAddCore(db, szFromObj(key), val, true /* fUpdateMvcc */, false /*fAssumeNew*/, &iter)) {
         dbOverwrite(db, key, val, !keepttl, &iter);

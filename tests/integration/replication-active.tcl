@@ -355,6 +355,78 @@ start_server {tags {"active-repl"} overrides {active-replica yes}} {
 	}
 }
 
+start_server {tags {"active-repl"} overrides {active-replica yes save "" use-fork no}} {
+    set peer [srv 0 client]
+    set peer_host [srv 0 host]
+    set peer_port [srv 0 port]
+    start_server {overrides {active-replica yes save ""}} {
+        test {Active replicas agree on a kept TTL while one holds a snapshot} {
+            r replicaof $peer_host $peer_port
+            $peer replicaof [srv 0 host] [srv 0 port]
+            foreach client [list [srv 0 client] $peer] {
+                wait_for_condition 50 200 {
+                    [string match {*master_link_status:up*} [$client info replication]]
+                } else {
+                    fail "Active replicas did not connect"
+                }
+            }
+
+            r set here 1 ex 1000
+            r set there 1 ex 1000
+            r set float 1 ex 1000
+            wait_for_condition 50 100 {
+                [$peer exists here there float] == 3
+            } else {
+                fail "Keys did not propagate"
+            }
+
+            # Only the peer holds a snapshot
+            $peer debug populate 1000 pad
+            $peer config set rdb-key-save-delay 1000
+            $peer bgsave
+            r set here new keepttl
+            $peer set there new keepttl
+            # This is replicated as a SET with KEEPTTL
+            r incrbyfloat float 1
+            wait_for_condition 50 10 {
+                [$peer get here] eq {new} && [r get there] eq {new} && [$peer get float] eq {2}
+            } else {
+                fail "SET did not propagate"
+            }
+            assert_equal 1 [status $peer rdb_bgsave_in_progress]
+            $peer config set rdb-key-save-delay 0
+            waitForBgsave $peer
+
+            foreach key {here there float} {
+                assert_range [r ttl $key] 900 1000
+                assert_range [$peer ttl $key] 900 1000
+            }
+        }
+
+        test {Active replicas agree on a SET with KEEPTTL of an expired key} {
+            foreach client [list [srv 0 client] $peer] {$client debug set-active-expire 0}
+            r set expired old px 300
+            wait_for_condition 20 10 {
+                [$peer exists expired] == 1
+            } else {
+                fail "Key did not propagate"
+            }
+            after 350
+            r set expired new keepttl
+            r set marker 1
+            wait_for_condition 50 100 {
+                [$peer get marker] eq {1}
+            } else {
+                fail "SET did not propagate"
+            }
+            foreach client [list [srv 0 client] $peer] {
+                assert_equal {new -1} [list [$client get expired] [$client ttl expired]]
+                $client debug set-active-expire 1
+            }
+        }
+    }
+}
+
 start_server {tags {"active-repl"} overrides {active-replica yes}} {
     set peer [srv 0 client]
     set peer_host [srv 0 host]
